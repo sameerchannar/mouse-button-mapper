@@ -1,0 +1,22 @@
+# Temporary files
+*.tmp
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# AutoHotkey compiled scripts
+*.exe
+
+# Test scripts (if any)
+test-*.ps1
+run-*.ps1
+restart-*.ps1
+

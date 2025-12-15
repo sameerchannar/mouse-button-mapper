@@ -1,0 +1,318 @@
+#!/bin/bash
+# Mouse Button Mapper - Universal Installer (Windows & Mac)
+# Single file solution - just copy and run this script!
+# On Mac: ./install-mouse-mapper
+# On Windows: Right-click -> Run with PowerShell (or run from Git Bash/WSL)
+# Maps: Front thumb button -> Alt+Tab (Win) / Command+Tab (Mac)
+#       Back thumb button -> Windows Key (Win) / Command Key (Mac)
+
+# Detect operating system
+detect_os() {
+    if [[ "$OSTYPE" == "darwin"* ]]; then
+        echo "mac"
+    elif [[ "$OSTYPE" == "linux-gnu"* ]] || [[ "$OSTYPE" == "cygwin" ]] || [[ "$OSTYPE" == "msys" ]]; then
+        # Check if we're on Windows (WSL, Git Bash, or Cygwin)
+        if [[ -f "/proc/version" ]] && grep -qi microsoft /proc/version 2>/dev/null; then
+            echo "windows"
+        elif [[ -d "/c/Windows" ]] || [[ -d "/cygdrive/c/Windows" ]]; then
+            echo "windows"
+        else
+            echo "linux"
+        fi
+    else
+        echo "unknown"
+    fi
+}
+
+OS=$(detect_os)
+
+if [[ "$OS" == "windows" ]]; then
+    # Windows: Execute PowerShell script
+    echo "Detected Windows. Running PowerShell installer..."
+    echo ""
+    
+    # Get script path - handle different Windows environments
+    SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+    SCRIPT_NAME="install-mouse-mapper"
+    
+    # Convert to Windows path format if needed
+    if [[ "$SCRIPT_DIR" == /c/* ]]; then
+        WIN_SCRIPT_PATH="C:${SCRIPT_DIR#/c}/$SCRIPT_NAME"
+        WIN_SCRIPT_PATH="${WIN_SCRIPT_PATH//\//\\}"
+    elif [[ "$SCRIPT_DIR" == /mnt/c/* ]]; then
+        WIN_SCRIPT_PATH="C:${SCRIPT_DIR#/mnt/c}/$SCRIPT_NAME"
+        WIN_SCRIPT_PATH="${WIN_SCRIPT_PATH//\//\\}"
+    elif [[ "$SCRIPT_DIR" == /cygdrive/c/* ]]; then
+        WIN_SCRIPT_PATH="C:${SCRIPT_DIR#/cygdrive/c}/$SCRIPT_NAME"
+        WIN_SCRIPT_PATH="${WIN_SCRIPT_PATH//\//\\}"
+    else
+        # Try to find the script in current directory
+        WIN_SCRIPT_PATH="$(pwd)/$SCRIPT_NAME"
+        if [[ -f "$WIN_SCRIPT_PATH" ]]; then
+            WIN_SCRIPT_PATH="${WIN_SCRIPT_PATH//\//\\}"
+        else
+            WIN_SCRIPT_PATH="$SCRIPT_DIR/$SCRIPT_NAME"
+        fi
+    fi
+    
+    # Create temporary PowerShell script with embedded code
+    TEMP_PS_SCRIPT=$(mktemp /tmp/mouse-mapper-XXXXXX.ps1 2>/dev/null || echo "/tmp/mouse-mapper-$$.ps1")
+    
+    cat > "$TEMP_PS_SCRIPT" << 'POWERSHELL_EOF'
+# Mouse Button Mapper - Windows Setup
+Write-Host "Mouse Button Mapper - Windows Setup" -ForegroundColor Cyan
+Write-Host "====================================" -ForegroundColor Cyan
+Write-Host ""
+
+# Check if running as administrator
+$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+if (-not $isAdmin) {
+    Write-Host "Requesting administrator privileges..." -ForegroundColor Yellow
+    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"" -Wait
+    exit
+}
+
+# Get script directory
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ahkScript = Join-Path $scriptDir "mouse-buttons.ahk"
+$ahkExe = "C:\Program Files\AutoHotkey\AutoHotkey.exe"
+
+# Embedded AutoHotkey script content
+$ahkScriptContent = @"
+; Mouse Button Mapper
+; Front thumb button (XButton2) -> Alt+Tab
+; Back thumb button (XButton1) -> Windows Key
+
+; Front thumb button (XButton2) -> Alt+Tab
+XButton2::
+Send, {Alt down}{Tab}
+KeyWait, XButton2
+Send, {Alt up}
+return
+
+; Back thumb button (XButton1) -> Windows Key
+XButton1::
+Send, {LWin}
+return
+"@
+
+# Create the AHK script file
+Write-Host "Creating mouse button mapper script..." -ForegroundColor Yellow
+$ahkScriptContent | Out-File -FilePath $ahkScript -Encoding UTF8 -Force
+
+# Check if AutoHotkey is already installed
+$ahkInstalled = Test-Path $ahkExe
+
+if (-not $ahkInstalled) {
+    Write-Host "AutoHotkey not found. Downloading and installing..." -ForegroundColor Yellow
+    
+    $tempDir = Join-Path $env:TEMP "ahk-installer"
+    New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
+    
+    $installerUrl = "https://www.autohotkey.com/download/ahk-installer.exe"
+    $installerPath = Join-Path $tempDir "ahk-installer.exe"
+    
+    Write-Host "Downloading AutoHotkey installer..." -ForegroundColor Yellow
+    try {
+        Invoke-WebRequest -Uri $installerUrl -OutFile $installerPath -UseBasicParsing
+        Write-Host "Installing AutoHotkey (this may take a moment)..." -ForegroundColor Yellow
+        
+        Start-Process -FilePath $installerPath -ArgumentList "/S" -Wait
+        Start-Sleep -Seconds 3
+        
+        if (Test-Path $ahkExe) {
+            Write-Host "AutoHotkey installed successfully!" -ForegroundColor Green
+        } else {
+            Write-Host "Warning: AutoHotkey may not have installed correctly." -ForegroundColor Red
+            exit 1
+        }
+    } catch {
+        Write-Host "Error downloading/installing AutoHotkey: $_" -ForegroundColor Red
+        exit 1
+    }
+} else {
+    Write-Host "AutoHotkey is already installed." -ForegroundColor Green
+}
+
+# Stop any existing instances
+Write-Host "Stopping any existing instances..." -ForegroundColor Yellow
+Get-Process -Name "AutoHotkey*" -ErrorAction SilentlyContinue | Where-Object { 
+    $_.CommandLine -like "*mouse-buttons*" -or 
+    (Get-WmiObject Win32_Process -Filter "ProcessId = $($_.Id)" -ErrorAction SilentlyContinue).CommandLine -like "*mouse-buttons*"
+} | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 1
+
+# Run the script
+Write-Host "Starting mouse button mapper..." -ForegroundColor Yellow
+Start-Process -FilePath $ahkExe -ArgumentList "`"$ahkScript`""
+
+# Add to startup
+Write-Host "Adding to Windows startup..." -ForegroundColor Yellow
+$startupFolder = [Environment]::GetFolderPath("Startup")
+$shortcutPath = Join-Path $startupFolder "Mouse Button Mapper.lnk"
+
+$WScriptShell = New-Object -ComObject WScript.Shell
+$shortcut = $WScriptShell.CreateShortcut($shortcutPath)
+$shortcut.TargetPath = $ahkExe
+$shortcut.Arguments = "`"$ahkScript`""
+$shortcut.WorkingDirectory = $scriptDir
+$shortcut.Description = "Mouse Button Mapper - Front button = Alt+Tab, Back button = Windows Key"
+$shortcut.Save()
+
+Write-Host ""
+Write-Host "====================================" -ForegroundColor Cyan
+Write-Host "Setup Complete!" -ForegroundColor Green
+Write-Host "====================================" -ForegroundColor Cyan
+Write-Host ""
+Write-Host "Mouse Button Mapper is now running and will start automatically on boot." -ForegroundColor Green
+Write-Host ""
+Write-Host "Mappings:" -ForegroundColor Cyan
+Write-Host "  Front thumb button (XButton2) -> Alt+Tab" -ForegroundColor White
+Write-Host "  Back thumb button (XButton1) -> Windows Key" -ForegroundColor White
+Write-Host ""
+Start-Sleep -Seconds 3
+POWERSHELL_EOF
+
+    # Run PowerShell script
+    if command -v powershell.exe &> /dev/null; then
+        powershell.exe -ExecutionPolicy Bypass -File "$TEMP_PS_SCRIPT"
+        EXIT_CODE=$?
+    else
+        echo "Error: PowerShell not found."
+        echo ""
+        echo "Please run this script directly in PowerShell:"
+        echo "  1. Right-click 'install-mouse-mapper'"
+        echo "  2. Select 'Run with PowerShell'"
+        echo ""
+        echo "Or install Git Bash and run: ./install-mouse-mapper"
+        rm -f "$TEMP_PS_SCRIPT"
+        exit 1
+    fi
+    
+    # Cleanup
+    rm -f "$TEMP_PS_SCRIPT"
+    exit $EXIT_CODE
+    
+elif [[ "$OS" == "mac" ]]; then
+    # Mac: Run bash setup
+    echo "===================================="
+    echo "Mouse Button Mapper - Mac Setup"
+    echo "===================================="
+    echo ""
+    
+    # Get script directory
+    SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+    HAMMERSPOON_CONFIG_DIR="$HOME/.hammerspoon"
+    
+    # Embedded Lua script content
+    LUA_SCRIPT_CONTENT='-- Mouse Button Mapper for Mac (Hammerspoon)
+-- Front thumb button -> Command+Tab
+-- Back thumb button -> Command Key
+
+local mouseButtons = {}
+
+function handleMouseButton(event)
+    local button = event:getProperty(hs.eventtap.event.properties.mouseEventButtonNumber)
+    local eventType = event:getType()
+    
+    if eventType == hs.eventtap.event.types.otherMouseDown then
+        if button == 4 then
+            -- Front thumb button (XButton2) -> Command+Tab
+            hs.eventtap.keyStroke({"cmd"}, "tab")
+            return true
+        elseif button == 3 then
+            -- Back thumb button (XButton1) -> Command Key
+            hs.eventtap.keyStroke({"cmd"}, "")
+            return true
+        end
+    end
+    
+    return false
+end
+
+mouseButtons.eventTap = hs.eventtap.new({
+    hs.eventtap.event.types.otherMouseDown,
+    hs.eventtap.event.types.otherMouseUp
+}, handleMouseButton)
+
+mouseButtons.eventTap:start()
+
+hs.notify.new({
+    title="Mouse Button Mapper",
+    informativeText="Mouse buttons mapped:\nFront button (3) = Command+Tab\nBack button (4) = Command Key\n\nIf buttons don'\''t work, check button numbers in console."
+}):send()
+
+print("Mouse Button Mapper loaded!")
+print("Front thumb button (button 3) -> Command+Tab")
+print("Back thumb button (button 4) -> Command Key")
+'
+    
+    # Check if Hammerspoon is installed
+    if ! command -v hammerspoon &> /dev/null && [ ! -d "/Applications/Hammerspoon.app" ]; then
+        echo "Hammerspoon not found. Installing..."
+        
+        if ! command -v brew &> /dev/null; then
+            echo "Homebrew not found. Installing Homebrew first..."
+            /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+        fi
+        
+        echo "Installing Hammerspoon via Homebrew..."
+        brew install --cask hammerspoon
+        
+        if [ $? -ne 0 ]; then
+            echo "Error: Failed to install Hammerspoon."
+            echo "Please install manually from https://www.hammerspoon.org/"
+            exit 1
+        fi
+    else
+        echo "Hammerspoon is already installed."
+    fi
+    
+    # Create Hammerspoon config directory
+    mkdir -p "$HAMMERSPOON_CONFIG_DIR"
+    
+    # Write Lua script
+    echo "Creating mouse button mapper script..." 
+    echo "$LUA_SCRIPT_CONTENT" > "$HAMMERSPOON_CONFIG_DIR/init.lua"
+    
+    # Reload Hammerspoon configuration
+    echo "Reloading Hammerspoon configuration..."
+    osascript -e 'tell application "Hammerspoon" to reload config' 2>/dev/null || {
+        echo "Starting Hammerspoon..."
+        open -a Hammerspoon
+        sleep 2
+        osascript -e 'tell application "Hammerspoon" to reload config'
+    }
+    
+    # Add Hammerspoon to login items
+    echo "Adding Hammerspoon to login items..."
+    osascript <<EOF
+tell application "System Events"
+    try
+        delete login item "Hammerspoon"
+    end try
+    make login item at end with properties {path:"/Applications/Hammerspoon.app", hidden:false}
+end tell
+EOF
+    
+    echo ""
+    echo "===================================="
+    echo "Setup Complete!"
+    echo "===================================="
+    echo ""
+    echo "Mouse Button Mapper is now running and will start automatically on boot."
+    echo ""
+    echo "Mappings:"
+    echo "  Front thumb button (button 4) -> Command+Tab"
+    echo "  Back thumb button (button 3) -> Command Key"
+    echo ""
+    echo "Note: You may need to grant accessibility permissions to Hammerspoon"
+    echo "in System Preferences > Security & Privacy > Privacy > Accessibility"
+    echo ""
+    
+else
+    echo "Error: Unsupported operating system detected: $OS"
+    echo "This script supports Windows and macOS only."
+    exit 1
+fi
